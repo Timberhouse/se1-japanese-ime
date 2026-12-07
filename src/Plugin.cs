@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 using HarmonyLib;
 using Sandbox.Graphics;
 using Sandbox.Graphics.GUI;
@@ -30,8 +31,9 @@ public sealed class Plugin : IPlugin
     private long nextAttachAttempt;
     private int windowWorkPending;
     private bool discardedGameText;
-    private string echo = string.Empty;
-    private int echoIndex;
+    private readonly Queue<char> fallbackEcho = new();
+    private readonly StringBuilder pendingFallback = new();
+    private bool resultReceivedForKey;
     private Native.WindowMessage? queuedInputMessage;
     private Native.InputMode? lastTextboxMode;
     private Native.InputMode? observedTextboxMode;
@@ -291,6 +293,7 @@ public sealed class Plugin : IPlugin
     private bool InvalidateComposition()
     {
         commits.Clear();
+        pendingFallback.Clear();
         if (compositionWindow == 0)
             return false;
         rejectLateResult = true;
@@ -364,12 +367,12 @@ public sealed class Plugin : IPlugin
         bool focused = Volatile.Read(ref target) is not null && Native.GetForegroundWindow() == rootWindow;
         if (!released && focused && windowSuspended)
             CheckWindowRecovery();
-        if (!released && (message.LParam.ToInt64() & (1L << 30)) == 0)
+        if (!released && message.Id != Native.ImeKeyDown &&
+            (message.LParam.ToInt64() & (1L << 30)) == 0)
         {
-            echo = string.Empty;
-            echoIndex = 0;
             lock (gate)
             {
+                BeginPhysicalPress();
                 down.Remove(key);
                 if (focused && compositionWindow == 0 && cancelWindow == 0)
                     rejectLateResult = false;
@@ -429,15 +432,13 @@ public sealed class Plugin : IPlugin
                 return;
             if (id == Native.ImeChar)
             {
-                char character = (char)(int)message.WParam;
-                if (echoIndex < echo.Length && character == echo[echoIndex])
-                    return; // Its WM_CHAR echo, if any, advances the cursor.
-                if (cancelWindow == 0 && !rejectLateResult && !char.IsControl(character))
-                    QueueResult(character.ToString());
+                if (cancelWindow == 0 && !rejectLateResult)
+                    QueueImeCharacter((char)(int)message.WParam);
                 return;
             }
             if (id == Native.End)
             {
+                FinishComposition();
                 compositionWindow = 0;
                 cancelWindow = 0;
                 return;
@@ -476,16 +477,49 @@ public sealed class Plugin : IPlugin
     // The caller holds gate, so plain characters and results retain their order.
     private void QueueResult(string text)
     {
+        pendingFallback.Clear();
+        fallbackEcho.Clear();
         commits.Enqueue(text);
-        echo = text;
-        echoIndex = 0;
+        resultReceivedForKey = true;
+    }
+
+    private void QueueImeCharacter(char value)
+    {
+        if (resultReceivedForKey || char.IsControl(value))
+            return;
+
+        // Use the character path only when the IME supplies no result string.
+        // Buffer it until END so a later result can supersede it.
+        fallbackEcho.Enqueue(value);
+        if (compositionWindow != 0)
+            pendingFallback.Append(value);
+        else
+            commits.Enqueue(value.ToString());
+    }
+
+    private void FinishComposition()
+    {
+        if (pendingFallback.Length != 0)
+            commits.Enqueue(pendingFallback.ToString());
+        pendingFallback.Clear();
+    }
+
+    private void BeginPhysicalPress()
+    {
+        resultReceivedForKey = false;
+        fallbackEcho.Clear();
     }
 
     private void QueueCharacter(char value)
     {
-        if (echoIndex < echo.Length && value == echo[echoIndex])
+        // The default handler may generate interleaved WM_IME_CHAR and
+        // WM_CHAR, or echo only a suffix. Once a result was accepted, neither
+        // message is authoritative for printable text from this key.
+        if (resultReceivedForKey && !char.IsControl(value))
+            return;
+        if (fallbackEcho.TryPeek(out char expected) && value == expected)
         {
-            echoIndex++;
+            fallbackEcho.Dequeue();
             return;
         }
         bool consumedCharacter = (value is '\r' or '\u001b' or '\b' or '\t' or ' ') &&
@@ -595,8 +629,7 @@ public sealed class Plugin : IPlugin
             down.Clear();
             consumed.Clear();
             consumedCharacters.Clear();
-            echo = string.Empty;
-            echoIndex = 0;
+            fallbackEcho.Clear();
             showJapaneseMarker = false;
         }
         scopedImeEnabled = false;

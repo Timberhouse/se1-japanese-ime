@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>Plugin.SE1JapaneseIme</AssemblyName>
     <AssemblyTitle>Japanese IME for Space Engineers</AssemblyTitle>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
     <GenerateDependencyFile>true</GenerateDependencyFile>
     <GameBin Condition="'$(GameBin)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\SpaceEngineers\Bin64</GameBin>
     <LauncherBin Condition="'$(LauncherBin)' == ''">$(LOCALAPPDATA)\CringeLauncher\current</LauncherBin>

@@ -13,7 +13,7 @@ A Windows x64 client plugin for Space Engineers 1 and PveTeam SE Launcher. It en
 
 ## Compatibility
 
-Version 0.1.6 was tested with Steam Space Engineers 1.211.019, PveTeam SE Launcher 0.4.9 and Microsoft Japanese IME. Version 0.1.8 observes both queued and directly sent IME messages and positions the Windows candidate UI at the focused editor. Its message routing and game assembly bindings passed standalone checks; in-game retesting is pending. A game font capable of displaying Japanese glyphs is required. Font and localization files are installed separately.
+Version 0.1.6 was tested with Steam Space Engineers 1.211.019, PveTeam SE Launcher 0.4.9 and Microsoft Japanese IME. Version 0.1.8 was tested in-game for candidate positioning and input delivery. Version 0.1.9 fixes a duplicated suffix by treating the full composition result as authoritative over subsequent individual character notifications. The fix passed a standalone regression check and is pending in-game retesting. A game font capable of displaying Japanese glyphs is required. Font and localization files are installed separately.
 
 ## Build
 
