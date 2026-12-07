@@ -1,6 +1,4 @@
 using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
 using HarmonyLib;
 using Sandbox.Graphics;
 using Sandbox.Graphics.GUI;
@@ -25,52 +23,44 @@ public sealed class Plugin : IPlugin
     private readonly HashSet<MyKeys> down = new();
     private readonly HashSet<MyKeys> consumed = new();
     private readonly HashSet<MyKeys> consumedCharacters = new();
-    private Native.KeyboardProc? keyboardCallback;
-    private nint keyboardHook;
     private nint rootWindow;
-    private Control? launcherForm;
-    private WindowReceiver? receiver;
-    private System.Windows.Forms.Timer? recoveryTimer;
-    private nint detachedContext;
-    private nint imeWindow;
+    private WindowObserver? observer;
+    private AccessTools.FieldRef<MyVRageInput, List<char>>? gameTextInput;
+    private long nextWindowCheck;
+    private long nextAttachAttempt;
+    private int windowWorkPending;
+    private bool discardedGameText;
+    private string echo = string.Empty;
+    private int echoIndex;
+    private Native.WindowMessage? queuedCharacter;
     private Native.InputMode? lastTextboxMode;
     private Native.InputMode? observedTextboxMode;
     private bool scopedImeEnabled;
     private bool windowSuspended;
     private bool? lastContextAvailability;
-    private bool launcherToggleOwned;
     private volatile bool showJapaneseMarker;
     private bool reportedStart;
     private bool reportedResult;
-    private bool reportedMissingWindow;
     private volatile bool active;
-    private MethodInfo? getLauncherForm;
-    private MethodInfo? getLauncherHandle;
     private MethodInfo? stopStockComposition;
     private IMyImeActiveControl? markedBox;
     private MyGuiControlBase? target;
     private MyGuiScreenBase? targetScreen;
     private Native.Point caret;
+    private Native.Point? positionedCaret;
     private nint compositionWindow;
     private nint cancelWindow;
-    private nint lastOwnedWindow;
 
     public void Init(object gameInstance)
     {
         try
         {
-            Type window = RequireType("CringeLauncher.Render.EarlyWindow");
-            Type surrogate = RequireType("CringeLauncher.Render.VRageWindowSurrogate");
             Type processor = RequireType("VRage.Platform.Windows.IME.MyImeProcessor");
             stopStockComposition = AccessTools.DeclaredMethod(processor, "StopComposing", []);
             Type keyboardState = RequireType("VRage.Input.Keyboard.MyGuiLocalizedKeyboardState");
-            Type messageRef = typeof(Message).MakeByRefType();
-            getLauncherForm = AccessTools.DeclaredPropertyGetter(surrogate, "Window")
-                ?? throw new MissingMethodException(surrogate.FullName, "get_Window");
-            getLauncherHandle = AccessTools.DeclaredPropertyGetter(window, "Handle")
-                ?? throw new MissingMethodException(window.FullName, "get_Handle");
+            gameTextInput = AccessTools.FieldRefAccess<MyVRageInput, List<char>>("m_currentTextInput");
+
             Patch(typeof(MyScreenManager), "HandleInput", [], nameof(ScreenInputPrefix), nameof(ScreenInputPostfix));
-            Patch(processor, "WndProc", [messageRef], nameof(ProcessorPrefix));
             Patch(typeof(MyVRageInput), "IsNewKeyPressed", [typeof(MyKeys)], nameof(KeyPrefix));
             Patch(typeof(MyVRageInput), "IsKeyPress", [typeof(MyKeys)], nameof(KeyPrefix));
             MethodInfo snapshot = AccessTools.DeclaredMethod(keyboardState, "GetCurrentState", [])
@@ -109,7 +99,13 @@ public sealed class Plugin : IPlugin
             postfix is null ? null : new HarmonyMethod(typeof(Plugin), postfix));
     }
 
-    public void Update() { }
+    public void Update()
+    {
+        if (!active || observer is null || Environment.TickCount64 < nextWindowCheck)
+            return;
+        nextWindowCheck = Environment.TickCount64 + 350;
+        QueueWindowWork();
+    }
 
     private static void ScreenInputPrefix(out MyGuiControlBase? __state)
     {
@@ -144,47 +140,38 @@ public sealed class Plugin : IPlugin
 
     private void EnsureWindow()
     {
-        if (launcherForm is not null)
+        if (observer is not null || MyVRage.Platform?.ImeProcessor is not null ||
+            MyVRage.Platform?.Windows?.Window?.IsActive != true ||
+            Environment.TickCount64 < nextAttachAttempt)
             return;
-        object? surrogate = MyVRage.Platform?.Windows?.Window;
-        if (surrogate is null || getLauncherForm?.DeclaringType?.IsInstanceOfType(surrogate) != true ||
-            getLauncherForm.Invoke(surrogate, null) is not Control form ||
-            getLauncherHandle?.Invoke(form, null) is not nint window || window == 0)
-        {
-            if (!reportedMissingWindow)
-                Log.Warn("Japanese IME waiting for SE Launcher render window ({0}).", surrogate?.GetType().FullName);
-            reportedMissingWindow = true;
+
+        nint window = Native.GetForegroundWindow();
+        if (window == 0 ||
+            Native.GetWindowThreadProcessId(window, out uint process) == 0 ||
+            process != (uint)Environment.ProcessId)
             return;
-        }
-        launcherForm = form;
+
         rootWindow = window;
-        form.BeginInvoke((Action)(() =>
+        nextAttachAttempt = Environment.TickCount64 + 1000;
+        try
         {
-            if (!active)
-                return;
-            AttachWindow(form);
-        }));
-    }
-
-    private void AttachWindow(Control form)
-    {
-        receiver = new WindowReceiver(this);
-        receiver.AssignHandle(form.Handle);
-        RunWindowWork();
-        recoveryTimer = new System.Windows.Forms.Timer { Interval = 350 };
-        recoveryTimer.Tick += (_, _) => CheckWindowRecovery();
-        recoveryTimer.Start();
-        Log.Info("Japanese IME window receiver attached.");
-    }
-
-    private void RunOnWindowThread(Action action)
-    {
-        Control? form = launcherForm;
-        if (form is { IsDisposed: false, IsHandleCreated: true })
-        {
-            try { form.BeginInvoke(action); }
-            catch (InvalidOperationException) { /* The window closed before the callback could be queued. */ }
+            observer = new WindowObserver(window, ObserveWindow, ObserveQueue);
+            QueueWindowWork();
+            Log.Info("Japanese IME is observing the game window thread.");
         }
+        catch (Exception error)
+        {
+            rootWindow = 0;
+            Log.Warn(error, "Japanese IME could not observe the game window thread.");
+        }
+    }
+
+    private void QueueWindowWork()
+    {
+        if (rootWindow == 0 || Interlocked.Exchange(ref windowWorkPending, 1) != 0)
+            return;
+        if (!Native.PostMessageW(rootWindow, Native.NullMessage, 0, 0))
+            Interlocked.Exchange(ref windowWorkPending, 0);
     }
 
     private void HandleInput(bool clicked)
@@ -194,47 +181,56 @@ public sealed class Plugin : IPlugin
 
         EnsureWindow();
         RefreshFocus();
-        if (clicked && target is { } previous && !previous.CheckMouseOver())
-            return; // Resolve the new focus before draining a pending result.
-        IMyImeActiveControl? box;
-        MyGuiControlBase? focused;
-        string[] pending;
+        if (observer is null || MyInput.Static is not MyVRageInput input || gameTextInput is null)
+            return;
+
+        MyGuiControlBase? focused = target;
+        if (focused is null)
+        {
+            lock (gate)
+            {
+                if (discardedGameText)
+                {
+                    gameTextInput(input).Clear();
+                    discardedGameText = false;
+                }
+            }
+            return;
+        }
+
+        // Rebuild only the game-side text buffer. Every original window message
+        // remains available to its normal recipient.
+        bool clickedOutside = clicked && !focused.CheckMouseOver();
+        List<char> buffer = gameTextInput(input);
+        buffer.Clear();
         bool composing;
         lock (gate)
         {
-            focused = target;
-            box = target as IMyImeActiveControl;
+            discardedGameText = true;
             composing = compositionWindow != 0;
-            pending = commits.ToArray();
-            commits.Clear();
+            if (windowSuspended || Native.GetForegroundWindow() != rootWindow || clickedOutside)
+            {
+                commits.Clear();
+                return;
+            }
+            while (commits.TryDequeue(out string? text))
+            {
+                foreach (char character in text)
+                    buffer.Add(character);
+            }
         }
-
-        if (box is null)
-            return;
-
-        if (composing)
+        if (focused is IMyImeActiveControl editor)
         {
-            box.IsImeActive = true;
-            markedBox = box;
-        }
-        else if (ReferenceEquals(markedBox, box))
-        {
-            box.IsImeActive = false;
-            markedBox = null;
-        }
-        foreach (string text in pending)
-        {
-            if (Native.GetForegroundWindow() != rootWindow || !ReferenceEquals(FocusedTarget(out _), focused))
-                break;
-
-            long available = (long)box.GetMaxLength() - box.GetTextLength() + box.GetSelectionLength();
-            int count = (int)Math.Min(text.Length, available);
-            if (count <= 0)
-                continue;
-            if (count < text.Length && char.IsHighSurrogate(text[count - 1]))
-                count--;
-            if (count > 0)
-                box.InsertCharMultiple(true, text[..count]);
+            if (composing)
+            {
+                editor.IsImeActive = true;
+                markedBox = editor;
+            }
+            else if (ReferenceEquals(markedBox, editor))
+            {
+                editor.IsImeActive = false;
+                markedBox = null;
+            }
         }
     }
 
@@ -283,7 +279,7 @@ public sealed class Plugin : IPlugin
             previousEditor.IsImeActive = false;
             markedBox = null;
         }
-        RunOnWindowThread(RunWindowWork);
+        QueueWindowWork();
     }
 
     // Caller holds gate. All queued text belongs to the focus that received it.
@@ -325,201 +321,154 @@ public sealed class Plugin : IPlugin
             MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
     }
 
-    private sealed class WindowReceiver(Plugin plugin) : NativeWindow
+    private void ObserveQueue(Native.WindowMessage message)
     {
-        protected override void WndProc(ref Message message)
-        {
-            if (plugin.active)
-            {
-                if ((message.Msg == Native.ActivateApp && message.WParam == 0) ||
-                    (message.Msg == Native.KillFocus && Native.GetAncestor(message.WParam, 2) != plugin.rootWindow))
-                    plugin.SuspendWindow();
-                else if (plugin.windowSuspended && message.Msg is Native.KeyDown or Native.SysKeyDown or Native.Start &&
-                    Native.GetForegroundWindow() == plugin.rootWindow)
-                    plugin.CheckWindowRecovery();
-                plugin.ObserveWindowKey(message);
-            }
-            if (plugin.active && (plugin.IsLauncherToggle(message) ||
-                (MyVRage.Platform?.ImeProcessor is null &&
-                 plugin.Receive(ref message, stockControl: false) == MessageAction.Swallow)))
-            {
-                message.Result = 0;
-            }
-            else
-                base.WndProc(ref message);
-            if (message.Msg is Native.Notify or Native.LanguageChange or Native.Start or Native.End
-                or Native.SetContext or Native.KeyUp or Native.SysKeyUp)
-                plugin.RefreshMarker(plugin.imeWindow != 0 ? plugin.imeWindow : plugin.rootWindow);
-            if (message.Msg is Native.SetFocus or Native.LanguageChange ||
-                (message.Msg == Native.ActivateApp && message.WParam != 0))
-                plugin.RunOnWindowThread(() => plugin.CheckWindowRecovery(reapplyScope: true));
-        }
-    }
-
-    private bool IsLauncherToggle(Message message)
-    {
-        // SE Launcher intercepts VK_OEM_3 for its overlay before the Form.
-        // TranslateMessage/IME processing has already run on this queued key.
-        if (message.Msg is not (Native.KeyDown or Native.KeyUp or Native.SysKeyDown or Native.SysKeyUp) ||
-            message.WParam != (int)MyKeys.OemTilde)
-            return false;
-        lock (gate)
-        {
-            if (message.Msg is Native.KeyUp or Native.SysKeyUp)
-            {
-                bool owned = launcherToggleOwned;
-                launcherToggleOwned = false;
-                return owned;
-            }
-
-            // Only intercept a release if this receiver intercepted its down event.
-            if ((message.LParam.ToInt64() & (1L << 30)) == 0)
-                launcherToggleOwned = target is not null && Native.IsJapanese;
-            return launcherToggleOwned;
-        }
-    }
-
-    private void ObserveWindowKey(Message message)
-    {
-        if (message.Msg is not (Native.KeyDown or Native.SysKeyDown or Native.ImeKeyDown))
+        if (!active)
             return;
+        queuedCharacter = null;
+        if (message.Id == Native.Char)
+        {
+            // A message filter can consume queued WM_CHAR before dispatch.
+            // Windows can also send WM_CHAR synchronously, so observe both.
+            ObserveWindow(message);
+            queuedCharacter = message;
+            return;
+        }
+        if (message.Id == Native.NullMessage && Interlocked.Exchange(ref windowWorkPending, 0) != 0)
+        {
+            CheckWindowRecovery(reapplyScope: true);
+            return;
+        }
+
+        if (message.Id is not (Native.KeyDown or Native.KeyUp or Native.SysKeyDown or Native.SysKeyUp or Native.ImeKeyDown))
+            return;
+        int scanCode = (int)(message.LParam.ToInt64() >> 16) & 0xFF;
         var key = (MyKeys)(int)message.WParam;
         if ((int)key == 0xE5) // VK_PROCESSKEY
-            key = ((message.LParam.ToInt64() >> 16) & 0xFF) switch
+            key = scanCode switch
             {
                 0x1C => MyKeys.Enter,
                 0x01 => MyKeys.Escape,
                 0x39 => MyKeys.Space,
+                0x29 => MyKeys.OemTilde,
                 _ => MyKeys.None
             };
-        if (key is not (MyKeys.Enter or MyKeys.Escape or MyKeys.Space))
+        if (key == MyKeys.None)
             return;
-        lock (gate)
+        bool released = message.Id is Native.KeyUp or Native.SysKeyUp;
+        bool focused = Volatile.Read(ref target) is not null && Native.GetForegroundWindow() == rootWindow;
+        if (!released && focused && windowSuspended)
+            CheckWindowRecovery();
+        if (!released && (message.LParam.ToInt64() & (1L << 30)) == 0)
         {
-            if (target is not null && compositionWindow != 0)
-            {
-                consumed.Add(key);
-                consumedCharacters.Add(key);
-            }
+            echo = string.Empty;
+            echoIndex = 0;
+            lock (gate)
+                down.Remove(key);
         }
+        RecordKey(key, scanCode, released, Native.IsJapanese, focused);
     }
 
-    // The game's IME processor returns true when its existing WinForms EDIT should
-    // receive the message, and false when it has already been handled.
-    private static bool ProcessorPrefix(ref Message __0, ref bool __result)
+    private void ObserveWindow(Native.WindowMessage message)
     {
-        Plugin? plugin = current;
-        MessageAction action = plugin?.Receive(ref __0, stockControl: true) ?? MessageAction.Game;
-        if (__0.Msg is Native.Notify or Native.LanguageChange or Native.Start or Native.End or Native.SetContext)
-            plugin?.RefreshMarker(__0.HWnd);
-        if (action == MessageAction.Game)
-            return true;
-        __result = action == MessageAction.Native;
-        return false;
-    }
-
-    private enum MessageAction { Game, Native, Swallow }
-
-    private MessageAction Receive(ref Message message, bool stockControl)
-    {
-        int id = message.Msg;
-        if (id is Native.LanguageChange or Native.KillFocus)
+        if (!active)
+            return;
+        int id = message.Id;
+        if (id == Native.Char && queuedCharacter == message)
         {
-            bool postCancel;
+            queuedCharacter = null;
+            return;
+        }
+        if ((id == Native.ActivateApp && message.WParam == 0) ||
+            (id == Native.KillFocus && Native.GetAncestor(message.WParam, 2) != rootWindow))
+        {
+            SuspendWindow();
+            return;
+        }
+
+        if (id == Native.LanguageChange)
+        {
             lock (gate)
             {
-                postCancel = InvalidateComposition();
+                InvalidateComposition();
                 down.Clear();
-                if (id == Native.LanguageChange)
-                    lastOwnedWindow = 0;
             }
-            if (postCancel)
-                RunOnWindowThread(RunWindowWork);
-            return MessageAction.Game;
+            QueueWindowWork();
+            return;
         }
+        if ((id == Native.ActivateApp && message.WParam != 0) || id is Native.SetFocus or Native.Notify)
+        {
+            QueueWindowWork();
+            return;
+        }
+        if (id is not (Native.Start or Native.End or Native.Composition or Native.Char))
+            return;
 
-        if (id is not (Native.Start or Native.End or Native.Composition or
-            Native.SetContext or Native.Notify or Native.ImeChar or Native.Char) || !Native.IsJapanese)
-            return MessageAction.Game;
-
-        nint window = message.HWnd;
-        Native.Point point;
         lock (gate)
         {
-            if (!active)
-                return MessageAction.Game;
-
-            if (stockControl)
-                imeWindow = window;
-
-            // Enable the system composition/candidate UI even if Win32 set the
-            // IME context before a game text box received focus.
-            if (id == Native.SetContext)
-                return !stockControl || target is not null ? MessageAction.Native : MessageAction.Game;
-
-            if (id == Native.ImeChar)
-                return lastOwnedWindow == window ? MessageAction.Swallow : MessageAction.Game;
-
+            if (target is null || windowSuspended || Native.GetForegroundWindow() != rootWindow)
+                return;
             if (id == Native.Char)
             {
-                char value = (char)(int)message.WParam;
-                bool consumedCharacter = (value is '\r' or '\u001b' or '\b' or '\t' or ' ') &&
-                    consumedCharacters.Contains((MyKeys)value);
-                return compositionWindow == window || consumedCharacter
-                    ? MessageAction.Swallow : MessageAction.Game;
+                QueueCharacter((char)(int)message.WParam);
+                return;
             }
 
-            if (id == Native.End && (compositionWindow == window || cancelWindow == window))
+            if (!Native.IsJapanese)
+                return;
+            if (id == Native.End)
             {
                 compositionWindow = 0;
                 cancelWindow = 0;
-                return MessageAction.Native;
+                return;
             }
 
-            if (id == Native.Start)
+            if (id == Native.Start && cancelWindow == 0)
             {
-                if (cancelWindow != 0)
-                    return MessageAction.Swallow;
-                if (target is null || rootWindow != Native.GetForegroundWindow())
-                {
-                    lastOwnedWindow = 0;
-                    return MessageAction.Game;
-                }
-                compositionWindow = window;
-                lastOwnedWindow = window;
+                compositionWindow = rootWindow;
+                positionedCaret = null;
                 showJapaneseMarker = true;
                 if (!reportedStart)
                     Log.Info("Japanese IME received its first composition start.");
                 reportedStart = true;
+                QueueWindowWork();
+                return;
             }
 
-            if (compositionWindow != window)
-                return id == Native.Composition && lastOwnedWindow == window
-                    ? MessageAction.Swallow : MessageAction.Game;
-            point = caret;
-        }
+            if (id != Native.Composition || compositionWindow == 0 ||
+                (message.LParam.ToInt64() & Native.ResultString) == 0)
+                return;
 
-        if (id == Native.Start || (id == Native.Notify && (int)message.WParam is 3 or 5))
-            Native.PositionUi(window, rootWindow, point);
-
-        if (id != Native.Composition || (message.LParam.ToInt64() & Native.ResultString) == 0)
-            return MessageAction.Native;
-
-        string? text = Native.ReadResult(window);
-        lock (gate)
-        {
-            if (compositionWindow == window && !string.IsNullOrEmpty(text))
+            string? text = Native.ReadResult(rootWindow);
+            if (!string.IsNullOrEmpty(text))
             {
-                commits.Enqueue(text);
+                QueueResult(text);
                 if (!reportedResult)
                     Log.Info("Japanese IME received its first composition result.");
                 reportedResult = true;
             }
         }
-        // Forward any simultaneous preedit flags, but prevent the default EDIT
-        // or Win32 IME window from turning the result into another WM_CHAR.
-        message.LParam = (nint)(message.LParam.ToInt64() & ~Native.ResultString);
-        return message.LParam == 0 ? MessageAction.Swallow : MessageAction.Native;
+    }
+
+    // The caller holds gate, so plain characters and results retain their order.
+    private void QueueResult(string text)
+    {
+        commits.Enqueue(text);
+        echo = text;
+        echoIndex = 0;
+    }
+
+    private void QueueCharacter(char value)
+    {
+        if (echoIndex < echo.Length && value == echo[echoIndex])
+        {
+            echoIndex++;
+            return;
+        }
+        bool consumedCharacter = (value is '\r' or '\u001b' or '\b' or '\t' or ' ') &&
+            consumedCharacters.Contains((MyKeys)value);
+        if (compositionWindow == 0 && !consumedCharacter)
+            commits.Enqueue(value.ToString());
     }
 
     private void RunWindowWork()
@@ -548,43 +497,14 @@ public sealed class Plugin : IPlugin
         }
 
         ApplyImeScope();
-
-        lock (gate)
-        {
-            if (!active || keyboardHook != 0 || keyboardCallback != null)
-                return;
-            keyboardCallback = Keyboard;
-            keyboardHook = Native.SetWindowsHookExW(13, keyboardCallback, Native.GetModuleHandle(null), 0);
-            if (keyboardHook == 0)
-                Log.Warn("Japanese IME keyboard observation failed (Win32 {0}).", Marshal.GetLastWin32Error());
-            else
-                Log.Info("Japanese IME attached to the SE Launcher window.");
-        }
     }
 
     private void ApplyImeScope()
     {
-        bool focused;
-        lock (gate)
-            focused = active && target is not null;
-
-        bool stock = MyVRage.Platform?.ImeProcessor is not null;
-        if (stock)
+        if (!active || Volatile.Read(ref target) is null)
         {
-            if (detachedContext != 0)
-            {
-                Native.RestoreContext(rootWindow, detachedContext);
-                detachedContext = 0;
-            }
-            RefreshMarker(imeWindow);
-            return;
-        }
-
-        if (!focused)
-        {
-            nint context = Native.DetachContext(rootWindow);
-            if (context != 0)
-                detachedContext = context;
+            if (Native.ReadInputMode(rootWindow) is { Open: true })
+                Native.RestoreInputMode(rootWindow, new Native.InputMode(false, null, 0));
             scopedImeEnabled = false;
             showJapaneseMarker = false;
             return;
@@ -592,14 +512,25 @@ public sealed class Plugin : IPlugin
 
         if (!scopedImeEnabled)
         {
-            Native.RestoreContext(rootWindow, detachedContext);
-            detachedContext = 0;
             scopedImeEnabled = Native.EnsureContext(rootWindow);
             if (scopedImeEnabled && lastTextboxMode is { } mode)
                 Native.RestoreInputMode(rootWindow, mode);
             if (lastContextAvailability != scopedImeEnabled)
                 Log.Info("Japanese IME focused a supported textbox. IMM context available: {0}.", scopedImeEnabled);
             lastContextAvailability = scopedImeEnabled;
+        }
+
+        Native.Point point;
+        bool composing;
+        lock (gate)
+        {
+            point = caret;
+            composing = compositionWindow != 0;
+        }
+        if (composing && (positionedCaret is not { } previous || previous.X != point.X || previous.Y != point.Y))
+        {
+            positionedCaret = point;
+            Native.PositionUi(rootWindow, rootWindow, point);
         }
         RefreshMarker(rootWindow);
     }
@@ -635,7 +566,8 @@ public sealed class Plugin : IPlugin
             down.Clear();
             consumed.Clear();
             consumedCharacters.Clear();
-            launcherToggleOwned = false;
+            echo = string.Empty;
+            echoIndex = 0;
             showJapaneseMarker = false;
         }
         scopedImeEnabled = false;
@@ -675,6 +607,8 @@ public sealed class Plugin : IPlugin
             if (returning)
                 Log.Info("Japanese IME resumed after window activation. IMM context available: {0}.", scopedImeEnabled);
         }
+        else if (reapplyScope)
+            RunWindowWork();
         else
             RefreshMarker(rootWindow);
     }
@@ -682,17 +616,7 @@ public sealed class Plugin : IPlugin
     private static bool IsImeModeKey(MyKeys key, int scanCode) =>
         scanCode == 0x29 || (int)key is 0x15 or 0x19 or 0x1C or 0x1D or 0xC0 or >= 0xF0 and <= 0xF5;
 
-    private nint Keyboard(int code, nint message, nint data)
-    {
-        if (code >= 0 && message is Native.KeyUp or Native.SysKeyUp or Native.KeyDown or Native.SysKeyDown)
-        {
-            var key = (MyKeys)Marshal.ReadInt32(data);
-            int scanCode = Marshal.ReadInt32(data, sizeof(int));
-            RecordKey(key, scanCode, message is Native.KeyUp or Native.SysKeyUp,
-                Native.IsJapanese, Volatile.Read(ref target) is not null && rootWindow == Native.GetForegroundWindow());
-        }
-        return Native.CallNextHookEx(0, code, message, data);
-    }
+
 
     private void RecordKey(MyKeys key, int scanCode, bool released, bool japanese, bool focused)
     {
@@ -749,29 +673,12 @@ public sealed class Plugin : IPlugin
 
     public void Dispose()
     {
-        nint hook;
-        lock (gate)
-        {
-            active = false;
-            hook = keyboardHook;
-            keyboardHook = 0;
-        }
-        if (hook != 0)
-            Native.UnhookWindowsHookEx(hook);
+        active = false;
         SetTarget(null, null);
-        RunOnWindowThread(() =>
-        {
-            recoveryTimer?.Dispose();
-            recoveryTimer = null;
-            RunWindowWork();
-            Native.RestoreContext(rootWindow, detachedContext);
-            detachedContext = 0;
-            receiver?.ReleaseHandle();
-            receiver = null;
-        });
+        observer?.Dispose();
+        observer = null;
         if (ReferenceEquals(current, this))
             current = null;
         harmony.UnpatchAll(PatchId);
-        GC.KeepAlive(keyboardCallback);
     }
 }

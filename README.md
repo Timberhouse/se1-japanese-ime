@@ -9,11 +9,11 @@ A Windows x64 client plugin for Space Engineers 1 and PveTeam SE Launcher. It en
 - Japanese input follows the focused text field. Outside the field, the game returns to alphanumeric input. Re-entering an editable field restores the last mode used in the current game session.
 - An IME confirmation key is withheld from the game's keyboard state. Press Enter again to submit chat or insert a newline as appropriate.
 - If a Windows overlay takes focus, unfinished composition is canceled. The previous input mode is restored when the game returns to the foreground and a text field has focus.
-- The Win32 low-level keyboard hook observes key transitions for IME handling and always passes them down the Windows hook chain. The plugin reads committed composition text through IMM and hands it to the game editor. It does not log typed text or transmit input.
+- Two thread-local Win32 hooks observe input messages for the game window in the current process. Both forward the original messages unchanged. The plugin reads committed composition results through IMM, removes duplicate character notifications in its own queue, and delivers the ordered text through the game editor input buffer. Typed text stays in memory and is neither logged nor transmitted.
 
 ## Compatibility
 
-Tested with Steam Space Engineers 1.211.019, PveTeam SE Launcher 0.4.9 and Microsoft Japanese IME. A game font capable of displaying Japanese glyphs is required. Font and localization files are installed separately.
+Version 0.1.6 was tested with Steam Space Engineers 1.211.019, PveTeam SE Launcher 0.4.9 and Microsoft Japanese IME. Version 0.1.7 changes the input path. Its Windows message observation and game assembly bindings passed standalone checks; in-game IME testing is pending. A game font capable of displaying Japanese glyphs is required. Font and localization files are installed separately.
 
 ## Build
 
@@ -41,4 +41,4 @@ This uses the pinned CringePlugins 0.4.9 SDK. The dependency graph produces lega
 
 ## Plugin Hub
 
-The [PveTeam PluginHub](https://github.com/PveTeam/PluginHub) documents its submission process. It requires a GitHub source repository and a separate pull request containing an XML entry in its `Plugins` directory.
+Version 0.1.7 removes the launcher window subclass and launcher-specific key interception. Harmony patches target Space Engineers game assemblies. The Windows IME context of the game window is used for composition position and input mode. The [PveTeam PluginHub](https://github.com/PveTeam/PluginHub) documents its submission process. It requires a GitHub source repository and a separate pull request containing an XML entry in its `Plugins` directory.

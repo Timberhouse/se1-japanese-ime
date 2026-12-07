@@ -12,6 +12,30 @@ internal static class Native
     internal const int ResultString = 0x800;
     internal const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
     internal const int ImeKeyDown = 0x290;
+    internal const int NullMessage = 0;
+
+    internal readonly record struct WindowMessage(int Id, nint WParam, nint LParam);
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct CallWindowMessage
+    {
+        internal nint LParam;
+        internal nint WParam;
+        internal int Id;
+        internal nint Window;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct QueuedWindowMessage
+    {
+        internal nint Window;
+        internal int Id;
+        internal nint WParam;
+        internal nint LParam;
+        internal uint Time;
+        internal Point Cursor;
+        internal uint Private;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct Point
@@ -77,28 +101,6 @@ internal static class Native
         {
             ImmReleaseContext(window, context);
         }
-    }
-
-    internal static nint DetachContext(nint window)
-    {
-        nint context = ImmGetContext(window);
-        if (context == 0)
-            return 0;
-        try
-        {
-            ImmSetOpenStatus(context, false);
-        }
-        finally
-        {
-            ImmReleaseContext(window, context);
-        }
-        return ImmAssociateContext(window, 0);
-    }
-
-    internal static void RestoreContext(nint window, nint context)
-    {
-        if (context != 0)
-            ImmAssociateContext(window, context);
     }
 
     internal static bool EnsureContext(nint window)
@@ -185,15 +187,15 @@ internal static class Native
 
     [DllImport("user32.dll")] private static extern nint GetKeyboardLayout(uint thread);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
+    [DllImport("user32.dll")] internal static extern bool PostMessageW(nint window, int message, nint wParam, nint lParam);
     [DllImport("user32.dll")] internal static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] private static extern int MapWindowPoints(nint from, nint to, ref Point point, uint count);
     [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetWindowsHookExW(int kind, KeyboardProc callback, nint module, uint thread);
     [DllImport("user32.dll", SetLastError = true)] internal static extern bool UnhookWindowsHookEx(nint hook);
     [DllImport("user32.dll")] internal static extern nint CallNextHookEx(nint hook, int code, nint message, nint data);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern nint GetModuleHandle(string? name);
 
     [DllImport("imm32.dll")] private static extern nint ImmGetContext(nint window);
-    [DllImport("imm32.dll")] private static extern nint ImmAssociateContext(nint window, nint context);
     [DllImport("imm32.dll")] private static extern bool ImmAssociateContextEx(nint window, nint context, int flags);
     [DllImport("imm32.dll")] private static extern bool ImmGetOpenStatus(nint context);
     [DllImport("imm32.dll")] private static extern bool ImmSetOpenStatus(nint context, bool open);
