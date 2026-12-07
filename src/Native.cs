@@ -14,7 +14,7 @@ internal static class Native
     internal const int ImeKeyDown = 0x290;
     internal const int NullMessage = 0;
 
-    internal readonly record struct WindowMessage(int Id, nint WParam, nint LParam);
+    internal readonly record struct WindowMessage(int Id, nint WParam, nint LParam, nint Window);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct CallWindowMessage
@@ -187,6 +187,7 @@ internal static class Native
 
     [DllImport("user32.dll")] private static extern nint GetKeyboardLayout(uint thread);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("user32.dll")] internal static extern nint GetFocus();
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll")] internal static extern bool PostMessageW(nint window, int message, nint wParam, nint lParam);
     [DllImport("user32.dll")] internal static extern nint GetAncestor(nint window, uint flags);

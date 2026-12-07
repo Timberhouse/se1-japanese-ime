@@ -32,7 +32,7 @@ public sealed class Plugin : IPlugin
     private bool discardedGameText;
     private string echo = string.Empty;
     private int echoIndex;
-    private Native.WindowMessage? queuedCharacter;
+    private Native.WindowMessage? queuedInputMessage;
     private Native.InputMode? lastTextboxMode;
     private Native.InputMode? observedTextboxMode;
     private bool scopedImeEnabled;
@@ -48,6 +48,8 @@ public sealed class Plugin : IPlugin
     private MyGuiScreenBase? targetScreen;
     private Native.Point caret;
     private Native.Point? positionedCaret;
+    private nint positionedWindow;
+    private bool rejectLateResult;
     private nint compositionWindow;
     private nint cancelWindow;
 
@@ -248,9 +250,11 @@ public sealed class Plugin : IPlugin
         MyGuiControlBase? next = FocusedTarget(out MyGuiScreenBase? screen);
         if (next is null)
             screen = null;
-        SetTarget(next, screen);
         if (next is not IMyImeActiveControl editor)
+        {
+            SetTarget(null, null);
             return;
+        }
 
         int shift = next is MyGuiControlTextbox singleLine
             ? editor.GetTextLength() - singleLine.CarriagePositionIndex
@@ -259,6 +263,7 @@ public sealed class Plugin : IPlugin
             editor.GetCornerPosition() + editor.GetCarriagePosition(shift));
         lock (gate)
             caret = new Native.Point { X = (int)position.X, Y = (int)position.Y };
+        SetTarget(next, screen);
     }
 
     private void SetTarget(MyGuiControlBase? next, MyGuiScreenBase? screen)
@@ -288,6 +293,7 @@ public sealed class Plugin : IPlugin
         commits.Clear();
         if (compositionWindow == 0)
             return false;
+        rejectLateResult = true;
         cancelWindow = compositionWindow;
         compositionWindow = 0;
         return true;
@@ -325,13 +331,12 @@ public sealed class Plugin : IPlugin
     {
         if (!active)
             return;
-        queuedCharacter = null;
-        if (message.Id == Native.Char)
+        queuedInputMessage = null;
+        if (message.Id is Native.Char or Native.ImeChar or Native.Start or Native.End or Native.Composition or Native.Notify)
         {
-            // A message filter can consume queued WM_CHAR before dispatch.
-            // Windows can also send WM_CHAR synchronously, so observe both.
+            // IME input can be queued or sent directly to the window procedure.
             ObserveWindow(message);
-            queuedCharacter = message;
+            queuedInputMessage = message;
             return;
         }
         if (message.Id == Native.NullMessage && Interlocked.Exchange(ref windowWorkPending, 0) != 0)
@@ -364,7 +369,11 @@ public sealed class Plugin : IPlugin
             echo = string.Empty;
             echoIndex = 0;
             lock (gate)
+            {
                 down.Remove(key);
+                if (focused && compositionWindow == 0 && cancelWindow == 0)
+                    rejectLateResult = false;
+            }
         }
         RecordKey(key, scanCode, released, Native.IsJapanese, focused);
     }
@@ -374,9 +383,9 @@ public sealed class Plugin : IPlugin
         if (!active)
             return;
         int id = message.Id;
-        if (id == Native.Char && queuedCharacter == message)
+        if (queuedInputMessage == message)
         {
-            queuedCharacter = null;
+            queuedInputMessage = null;
             return;
         }
         if ((id == Native.ActivateApp && message.WParam == 0) ||
@@ -398,10 +407,12 @@ public sealed class Plugin : IPlugin
         }
         if ((id == Native.ActivateApp && message.WParam != 0) || id is Native.SetFocus or Native.Notify)
         {
+            if (id == Native.Notify && (int)message.WParam is 3 or 5)
+                positionedCaret = null;
             QueueWindowWork();
             return;
         }
-        if (id is not (Native.Start or Native.End or Native.Composition or Native.Char))
+        if (id is not (Native.Start or Native.End or Native.Composition or Native.Char or Native.ImeChar))
             return;
 
         lock (gate)
@@ -416,6 +427,15 @@ public sealed class Plugin : IPlugin
 
             if (!Native.IsJapanese)
                 return;
+            if (id == Native.ImeChar)
+            {
+                char character = (char)(int)message.WParam;
+                if (echoIndex < echo.Length && character == echo[echoIndex])
+                    return; // Its WM_CHAR echo, if any, advances the cursor.
+                if (cancelWindow == 0 && !rejectLateResult && !char.IsControl(character))
+                    QueueResult(character.ToString());
+                return;
+            }
             if (id == Native.End)
             {
                 compositionWindow = 0;
@@ -423,23 +443,26 @@ public sealed class Plugin : IPlugin
                 return;
             }
 
-            if (id == Native.Start && cancelWindow == 0)
+            if (cancelWindow != 0 || (rejectLateResult && id != Native.Start))
+                return;
+
+            if (id == Native.Start || (id == Native.Composition && compositionWindow == 0))
             {
-                compositionWindow = rootWindow;
+                rejectLateResult = false;
+                compositionWindow = message.Window;
                 positionedCaret = null;
                 showJapaneseMarker = true;
                 if (!reportedStart)
                     Log.Info("Japanese IME received its first composition start.");
                 reportedStart = true;
                 QueueWindowWork();
-                return;
             }
 
-            if (id != Native.Composition || compositionWindow == 0 ||
+            if (id != Native.Composition ||
                 (message.LParam.ToInt64() & Native.ResultString) == 0)
                 return;
 
-            string? text = Native.ReadResult(rootWindow);
+            string? text = Native.ReadResult(message.Window);
             if (!string.IsNullOrEmpty(text))
             {
                 QueueResult(text);
@@ -521,16 +544,22 @@ public sealed class Plugin : IPlugin
         }
 
         Native.Point point;
-        bool composing;
+        nint editorWindow;
         lock (gate)
         {
             point = caret;
-            composing = compositionWindow != 0;
+            editorWindow = compositionWindow;
         }
-        if (composing && (positionedCaret is not { } previous || previous.X != point.X || previous.Y != point.Y))
+        if (editorWindow == 0)
+        {
+            nint focused = Native.GetFocus();
+            editorWindow = focused != 0 && Native.GetAncestor(focused, 2) == rootWindow ? focused : rootWindow;
+        }
+        if (positionedWindow != editorWindow || positionedCaret is not { } previous || previous.X != point.X || previous.Y != point.Y)
         {
             positionedCaret = point;
-            Native.PositionUi(rootWindow, rootWindow, point);
+            positionedWindow = editorWindow;
+            Native.PositionUi(editorWindow, rootWindow, point);
         }
         RefreshMarker(rootWindow);
     }

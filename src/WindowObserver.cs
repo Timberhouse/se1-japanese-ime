@@ -40,8 +40,8 @@ internal sealed class WindowObserver : IDisposable
         if (code >= 0)
         {
             var message = Marshal.PtrToStructure<Native.CallWindowMessage>(data);
-            if (message.Window == window)
-                Observe(dispatched, new(message.Id, message.WParam, message.LParam));
+            if (Owns(message.Window, message.Id))
+                Observe(dispatched, new(message.Id, message.WParam, message.LParam, message.Window));
         }
         return Native.CallNextHookEx(0, code, parameter, data);
     }
@@ -51,11 +51,17 @@ internal sealed class WindowObserver : IDisposable
         if (code >= 0 && parameter == 1) // PM_REMOVE
         {
             var message = Marshal.PtrToStructure<Native.QueuedWindowMessage>(data);
-            if (message.Window == window)
-                Observe(dequeued, new(message.Id, message.WParam, message.LParam));
+            if (Owns(message.Window, message.Id))
+                Observe(dequeued, new(message.Id, message.WParam, message.LParam, message.Window));
         }
         return Native.CallNextHookEx(0, code, parameter, data);
     }
+
+    private bool Owns(nint handle, int id) => handle == window ||
+        (handle != 0 && id is (Native.Char or Native.ImeChar or Native.Start or Native.End or
+            Native.Composition or Native.Notify or Native.KeyDown or Native.KeyUp or
+            Native.SysKeyDown or Native.SysKeyUp or Native.ImeKeyDown) &&
+            Native.GetAncestor(handle, 2) == window);
 
     private static void Observe(Action<Native.WindowMessage> handler, Native.WindowMessage message)
     {
