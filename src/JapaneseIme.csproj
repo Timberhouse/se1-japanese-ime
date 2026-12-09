@@ -8,7 +8,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>Plugin.SE1JapaneseIme</AssemblyName>
     <AssemblyTitle>Japanese IME for Space Engineers</AssemblyTitle>
-    <Version>0.1.10</Version>
+    <Version>0.1.11</Version>
     <GenerateDependencyFile>true</GenerateDependencyFile>
     <GameBin Condition="'$(GameBin)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\SpaceEngineers\Bin64</GameBin>
     <PulsarLegacyBin Condition="'$(PulsarLegacyBin)' == ''">$(APPDATA)\Pulsar\Libraries\Legacy</PulsarLegacyBin>
@@ -18,6 +18,9 @@
     <HostBin Condition="'$(TargetFramework)' == 'net48'">$(PulsarLegacyBin)</HostBin>
     <HostBin Condition="'$(TargetFramework)' != 'net48'">$(LauncherBin)</HostBin>
   </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <Reference Include="System.Windows.Forms" />
+  </ItemGroup>
   <ItemGroup Condition="'$(UseLauncherSdk)' != 'true'">
     <GameAssembly Include="Sandbox.Game;Sandbox.Graphics;VRage;VRage.Game;VRage.Input;VRage.Library;VRage.Math;VRage.Platform.Windows" />
     <Reference Include="@(GameAssembly)">

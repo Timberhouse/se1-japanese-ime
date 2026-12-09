@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using HarmonyLib;
 using Sandbox.Graphics;
 using Sandbox.Graphics.GUI;
@@ -56,6 +57,8 @@ public sealed class Plugin : IPlugin
     private Native.Point caret;
     private Native.Point? positionedCaret;
     private nint positionedWindow;
+    private nint nativeImeUiWindow;
+    private bool reportedGameImeUi;
     private bool rejectLateResult;
     private nint compositionWindow;
     private nint cancelWindow;
@@ -66,6 +69,10 @@ public sealed class Plugin : IPlugin
         {
             Type processor = RequireType("VRage.Platform.Windows.IME.MyImeProcessor");
             stopStockComposition = AccessTools.DeclaredMethod(processor, "StopComposing", []);
+            Type gameWindow = processor.Assembly.GetType("VRage.Platform.Windows.Forms.MyGameWindow", throwOnError: true)!;
+            MethodInfo windowProcedure = AccessTools.DeclaredMethod(gameWindow, "WndProc", [typeof(Message).MakeByRefType()])
+                ?? throw new MissingMethodException(gameWindow.FullName, "WndProc");
+            harmony.Patch(windowProcedure, postfix: new HarmonyMethod(typeof(Plugin), nameof(RestoreGameImeUi)));
             Type keyboardState = RequireType("VRage.Input.Keyboard.MyGuiLocalizedKeyboardState");
             gameTextInput = AccessTools.FieldRefAccess<MyVRageInput, List<char>>("m_currentTextInput");
 
@@ -334,6 +341,64 @@ public sealed class Plugin : IPlugin
             : ((MyGuiControlMultilineText)__instance).Font;
         MyGuiManager.DrawString(font, "日", position, 0.52f, color,
             MyGuiDrawAlignEnum.HORISONTAL_RIGHT_AND_VERTICAL_TOP);
+    }
+
+    private static void RestoreGameImeUi(ref Message __0)
+    {
+        Plugin? plugin = current;
+        int id = __0.Msg;
+        if (id is not (Native.SetContext or Native.Start or Native.Composition or Native.End or Native.Notify) ||
+            plugin is null || !plugin.active || MyVRage.Platform?.ImeProcessor is not null)
+            return;
+
+        nint window = __0.HWnd;
+        if (plugin.rootWindow != window || !Native.IsJapanese)
+            return;
+
+        // Stock MyGameWindow queues these messages internally but skips the
+        // base window procedure, which is what displays Windows' IME UI.
+        if (id == Native.SetContext)
+        {
+            plugin.nativeImeUiWindow = __0.WParam == IntPtr.Zero ? 0 : window;
+            __0.Result = Native.DefWindowProcW(window, id, __0.WParam, __0.LParam);
+            return;
+        }
+
+        if (id != Native.End && (Volatile.Read(ref plugin.target) is null || plugin.windowSuspended ||
+            Native.GetForegroundWindow() != window))
+            return;
+
+        if (id is Native.Start or Native.Composition)
+        {
+            if (plugin.nativeImeUiWindow != window)
+            {
+                plugin.nativeImeUiWindow = window;
+                Native.DefWindowProcW(window, Native.SetContext, 1, new IntPtr(Native.ShowImeUi));
+            }
+            if (id == Native.Start)
+            {
+                Native.Point point;
+                lock (plugin.gate)
+                    point = plugin.caret;
+                Native.PositionUi(window, window, point);
+            }
+            if (!plugin.reportedGameImeUi)
+            {
+                plugin.reportedGameImeUi = true;
+                Log.Info("Japanese IME enabled Windows composition display for the stock game window.");
+            }
+        }
+
+        // The observer already queues committed text. Forward only the UI
+        // portion so Windows does not turn the result into a second input.
+        long flags = (long)__0.LParam;
+        if (id == Native.Composition && (flags & Native.ResultString) != 0)
+        {
+            flags &= ~Native.ResultString;
+            if (flags == 0)
+                return;
+        }
+        __0.Result = Native.DefWindowProcW(window, id, __0.WParam, (nint)flags);
     }
 
     private void ObserveQueue(Native.WindowMessage message)

@@ -1,6 +1,6 @@
 # Space Engineers 日本語 IME プラグイン
 
-対象は Windows x64 の Steam 版 Space Engineers 1.211.019（Steam Build ID 26815036）と PveTeam SE Launcher 0.4.9（6e2b55f）。プラグインは 0.1.10 です。以前の版から更新するときは、ゲームを終了してから DLL と .deps.json の両方を置き換えてください。
+対象は Windows x64 の Steam 版 Space Engineers 1.211.019（Steam Build ID 26815036）と PveTeam SE Launcher 0.4.9（6e2b55f）。プラグインは 0.1.11 です。以前の版から更新するときは、ゲームを終了してから 使用しているランチャーの配布ファイルを置き換えてください。
 
 ## 導入
 
@@ -12,6 +12,8 @@
 アンインストールするには、ゲーム終了後に `Plugin.SE1JapaneseIme` フォルダーを削除します。プラグインは日本語表示用のフォント MOD とローカライズ設定を利用するため、既存の設定を有効にした状態で試してください。
 
 ## Pulsar でのローカル検証と公開方針
+
+0.1.11 は Pulsar Legacy と Interim で共通するゲーム側のウィンドウ処理から、未確定文字と候補の表示に必要なメッセージを Windows の標準 IME UI に渡します。両ランタイムでローカル読み込みと初期化・解除を確認しました。ゲーム内での表示は確認待ちです。Interim で既に読み込めている場合は、同じ場所の DLL を .NET 10 版で上書きしてください。Legacy では Legacy 用 ZIP の plugin.dll を上書きします。
 
 | 起動方法 | ランタイム | 0.1.10 の確認状況 |
 | --- | --- | --- |

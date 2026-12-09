@@ -13,6 +13,7 @@ internal static class Native
     internal const int Char = 0x102, SetFocus = 0x007, KillFocus = 0x008, LanguageChange = 0x051;
     internal const int ActivateApp = 0x01C;
     internal const int ResultString = 0x800;
+    internal const long ShowImeUi = 0xC000000F;
     internal const int KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104, SysKeyUp = 0x105;
     internal const int ImeKeyDown = 0x290;
     internal const int NullMessage = 0;
@@ -209,6 +210,7 @@ internal static class Native
     [DllImport("user32.dll")] internal static extern nint GetFocus();
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll")] internal static extern bool PostMessageW(nint window, int message, nint wParam, nint lParam);
+    [DllImport("user32.dll", ExactSpelling = true)] internal static extern nint DefWindowProcW(nint window, int message, nint wParam, nint lParam);
     [DllImport("user32.dll")] internal static extern nint GetAncestor(nint window, uint flags);
     [DllImport("user32.dll")] private static extern int MapWindowPoints(nint from, nint to, ref Point point, uint count);
     [DllImport("user32.dll", SetLastError = true)] internal static extern nint SetWindowsHookExW(int kind, KeyboardProc callback, nint module, uint thread);
