@@ -30,9 +30,9 @@ Steam 版 Space Engineers 1.211.019 の DLL を使い、両ランタイム向け
 
 | ランチャー | 配置 |
 | --- | --- |
-| SE Launcher | DLL と同名の .deps.json を %APPDATA%\CringeLauncher\plugins\Plugin.SE1JapaneseIme\ に配置 |
-| Pulsar Interim | .NET 10 版の Plugin.SE1JapaneseIme.dll を %APPDATA%\Pulsar\Interim\Local\Plugin.SE1JapaneseIme\ に配置 |
-| Pulsar Legacy | Legacy 用 ZIP の Plugin.SE1JapaneseIme フォルダーを %APPDATA%\Pulsar\Legacy\Local\ に展開 |
+| SE Launcher | .NET 10 版の ZIP を展開し、 Plugin.SE1JapaneseIme フォルダー を %APPDATA%\CringeLauncher\plugins\ に配置 |
+| Pulsar Interim | .NET 10 版の ZIP を展開し、 Plugin.SE1JapaneseIme フォルダー を %APPDATA%\Pulsar\Interim\Local\ に配置 |
+| Pulsar Legacy | Legacy 用 ZIP を展開し、 Plugin.SE1JapaneseIme フォルダーを %APPDATA%\Pulsar\Legacy\Local\ に配置 |
 
 Pulsar は使用するランタイムの実行ファイルで起動し、プラグイン画面でローカル項目を有効にします。Interim が Legacy のデータフォルダーを使う構成では、実際に読み込まれる Local フォルダーに Interim 版を配置します。
 
