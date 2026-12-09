@@ -1,3 +1,6 @@
+#nullable enable
+
+using System;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -14,7 +17,16 @@ internal static class Native
     internal const int ImeKeyDown = 0x290;
     internal const int NullMessage = 0;
 
-    internal readonly record struct WindowMessage(int Id, nint WParam, nint LParam, nint Window);
+    internal readonly struct WindowMessage(int id, nint wParam, nint lParam, nint window)
+    {
+        public int Id { get; } = id;
+        public nint WParam { get; } = wParam;
+        public nint LParam { get; } = lParam;
+        public nint Window { get; } = window;
+
+        internal bool Matches(WindowMessage other) =>
+            Id == other.Id && WParam == other.WParam && LParam == other.LParam && Window == other.Window;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct CallWindowMessage
@@ -63,7 +75,12 @@ internal static class Native
 
     internal static bool IsJapanese => ((long)GetKeyboardLayout(0) & 0x3FF) == 0x11;
 
-    internal readonly record struct InputMode(bool Open, int? Conversion, int Sentence);
+    internal readonly struct InputMode(bool open, int? conversion, int sentence)
+    {
+        internal bool Open { get; } = open;
+        internal int? Conversion { get; } = conversion;
+        internal int Sentence { get; } = sentence;
+    }
 
     internal static InputMode? ReadInputMode(nint window)
     {
@@ -187,6 +204,8 @@ internal static class Native
 
     [DllImport("user32.dll")] private static extern nint GetKeyboardLayout(uint thread);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
+    [DllImport("kernel32.dll")] internal static extern uint GetCurrentProcessId();
+    [DllImport("kernel32.dll")] internal static extern long GetTickCount64();
     [DllImport("user32.dll")] internal static extern nint GetFocus();
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint window, out uint process);
     [DllImport("user32.dll")] internal static extern bool PostMessageW(nint window, int message, nint wParam, nint lParam);

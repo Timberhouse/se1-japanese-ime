@@ -1,3 +1,6 @@
+#nullable enable
+
+using System;
 using System.Runtime.InteropServices;
 
 namespace JapaneseIme;
@@ -22,7 +25,7 @@ internal sealed class WindowObserver : IDisposable
         dispatchCallback = ObserveDispatch;
         queueCallback = ObserveQueue;
         uint thread = Native.GetWindowThreadProcessId(window, out uint process);
-        if (thread == 0 || process != (uint)Environment.ProcessId)
+        if (thread == 0 || process != Native.GetCurrentProcessId())
             throw new InvalidOperationException("The game window must belong to the current process.");
 
         dispatchHook = Native.SetWindowsHookExW(4, dispatchCallback, 0, thread); // WH_CALLWNDPROC

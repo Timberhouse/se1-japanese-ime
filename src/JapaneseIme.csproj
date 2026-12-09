@@ -1,17 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFrameworks Condition="'$(UseLauncherSdk)' != 'true' and '$(OfflineCoreRefs)' == ''">net10.0-windows;net48</TargetFrameworks>
+    <TargetFramework Condition="'$(UseLauncherSdk)' == 'true' or '$(OfflineCoreRefs)' != ''">net10.0-windows</TargetFramework>
     <PlatformTarget>x64</PlatformTarget>
-    <ImplicitUsings>enable</ImplicitUsings>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion Condition="'$(TargetFramework)' == 'net48'">14.0</LangVersion>
     <Nullable>enable</Nullable>
     <AssemblyName>Plugin.SE1JapaneseIme</AssemblyName>
     <AssemblyTitle>Japanese IME for Space Engineers</AssemblyTitle>
-    <Version>0.1.9</Version>
+    <Version>0.1.10</Version>
     <GenerateDependencyFile>true</GenerateDependencyFile>
     <GameBin Condition="'$(GameBin)' == ''">$(MSBuildProgramFiles32)\Steam\steamapps\common\SpaceEngineers\Bin64</GameBin>
-    <LauncherBin Condition="'$(LauncherBin)' == ''">$(LOCALAPPDATA)\CringeLauncher\current</LauncherBin>
-    <UseWindowsForms Condition="'$(OfflineCoreRefs)' == ''">true</UseWindowsForms>
+    <PulsarLegacyBin Condition="'$(PulsarLegacyBin)' == ''">$(APPDATA)\Pulsar\Libraries\Legacy</PulsarLegacyBin>
+    <LauncherBin Condition="'$(TargetFramework)' != 'net48' and '$(LauncherBin)' == ''">$(LOCALAPPDATA)\CringeLauncher\current</LauncherBin>
+    <UseWindowsForms Condition="'$(TargetFramework)' != 'net48' and '$(OfflineCoreRefs)' == ''">true</UseWindowsForms>
     <DisableImplicitFrameworkReferences Condition="'$(OfflineCoreRefs)' != ''">true</DisableImplicitFrameworkReferences>
+    <HostBin Condition="'$(TargetFramework)' == 'net48'">$(PulsarLegacyBin)</HostBin>
+    <HostBin Condition="'$(TargetFramework)' != 'net48'">$(LauncherBin)</HostBin>
   </PropertyGroup>
   <ItemGroup Condition="'$(UseLauncherSdk)' != 'true'">
     <GameAssembly Include="Sandbox.Game;Sandbox.Graphics;VRage;VRage.Game;VRage.Input;VRage.Library;VRage.Math;VRage.Platform.Windows" />
@@ -20,7 +25,7 @@
       <Private>false</Private>
     </Reference>
     <Reference Include="0Harmony;NLog">
-      <HintPath>$(LauncherBin)\%(Identity).dll</HintPath>
+      <HintPath>$(HostBin)\%(Identity).dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>

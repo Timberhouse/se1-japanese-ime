@@ -22,11 +22,13 @@ Version 0.1.6 was tested with Steam Space Engineers 1.211.019, PveTeam SE Launch
 Use a Windows x64 machine with the .NET 10 SDK, the Steam game and SE Launcher installed. From this repository:
 
 ```powershell
-dotnet build .\src\JapaneseIme.csproj -c Release `
+dotnet build .\src\JapaneseIme.csproj -c Release -f net10.0-windows `
   "-p:GameBin=$gameBin" "-p:LauncherBin=$launcherBin"
 ```
 
 Set `$gameBin` to the game's `Bin64` directory and `$launcherBin` to the launcher's `current` directory. The game, launcher, Harmony and NLog assemblies are build references supplied by these installations.
+
+For a Pulsar Legacy build, use `-f net48` and set `-p:PulsarLegacyBin` to the `Libraries/Legacy` directory in Pulsar. Both builds use the same Windows-specific sources and explicit using directives.
 
 For local testing, place `Plugin.SE1JapaneseIme.dll` and `Plugin.SE1JapaneseIme.deps.json` from `src/bin/Release/net10.0-windows` into `%APPDATA%\CringeLauncher\plugins\Plugin.SE1JapaneseIme\` and start the game through SE Launcher.
 

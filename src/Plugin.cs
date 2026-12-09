@@ -1,5 +1,10 @@
+#nullable enable
+
+using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Text;
+using System.Threading;
 using HarmonyLib;
 using Sandbox.Graphics;
 using Sandbox.Graphics.GUI;
@@ -105,9 +110,10 @@ public sealed class Plugin : IPlugin
 
     public void Update()
     {
-        if (!active || observer is null || Environment.TickCount64 < nextWindowCheck)
+        long now = Native.GetTickCount64();
+        if (!active || observer is null || now < nextWindowCheck)
             return;
-        nextWindowCheck = Environment.TickCount64 + 350;
+        nextWindowCheck = now + 350;
         QueueWindowWork();
     }
 
@@ -146,17 +152,17 @@ public sealed class Plugin : IPlugin
     {
         if (observer is not null || MyVRage.Platform?.ImeProcessor is not null ||
             MyVRage.Platform?.Windows?.Window?.IsActive != true ||
-            Environment.TickCount64 < nextAttachAttempt)
+            Native.GetTickCount64() < nextAttachAttempt)
             return;
 
         nint window = Native.GetForegroundWindow();
         if (window == 0 ||
             Native.GetWindowThreadProcessId(window, out uint process) == 0 ||
-            process != (uint)Environment.ProcessId)
+            process != Native.GetCurrentProcessId())
             return;
 
         rootWindow = window;
-        nextAttachAttempt = Environment.TickCount64 + 1000;
+        nextAttachAttempt = Native.GetTickCount64() + 1000;
         try
         {
             observer = new WindowObserver(window, ObserveWindow, ObserveQueue);
@@ -217,9 +223,9 @@ public sealed class Plugin : IPlugin
                 commits.Clear();
                 return;
             }
-            while (commits.TryDequeue(out string? text))
+            while (commits.Count != 0)
             {
-                foreach (char character in text)
+                foreach (char character in commits.Dequeue())
                     buffer.Add(character);
             }
         }
@@ -323,7 +329,7 @@ public sealed class Plugin : IPlugin
             return;
 
         Vector2 position = __instance.GetPositionAbsoluteTopRight() + new Vector2(-0.003f, 0.0015f);
-        VRageMath.Color color = new(0.65f, 0.89f, 1f, Math.Clamp(__0, 0f, 1f));
+        VRageMath.Color color = new(0.65f, 0.89f, 1f, Math.Min(__0, 1f));
         string font = __instance is MyGuiControlTextbox singleLine ? singleLine.TextFont
             : ((MyGuiControlMultilineText)__instance).Font;
         MyGuiManager.DrawString(font, "日", position, 0.52f, color,
@@ -350,7 +356,7 @@ public sealed class Plugin : IPlugin
 
         if (message.Id is not (Native.KeyDown or Native.KeyUp or Native.SysKeyDown or Native.SysKeyUp or Native.ImeKeyDown))
             return;
-        int scanCode = (int)(message.LParam.ToInt64() >> 16) & 0xFF;
+        int scanCode = (int)((long)message.LParam >> 16) & 0xFF;
         var key = (MyKeys)(int)message.WParam;
         if ((int)key == 0xE5) // VK_PROCESSKEY
             key = scanCode switch
@@ -368,7 +374,7 @@ public sealed class Plugin : IPlugin
         if (!released && focused && windowSuspended)
             CheckWindowRecovery();
         if (!released && message.Id != Native.ImeKeyDown &&
-            (message.LParam.ToInt64() & (1L << 30)) == 0)
+            ((long)message.LParam & (1L << 30)) == 0)
         {
             lock (gate)
             {
@@ -386,7 +392,7 @@ public sealed class Plugin : IPlugin
         if (!active)
             return;
         int id = message.Id;
-        if (queuedInputMessage == message)
+        if (queuedInputMessage is { } queued && queued.Matches(message))
         {
             queuedInputMessage = null;
             return;
@@ -460,11 +466,11 @@ public sealed class Plugin : IPlugin
             }
 
             if (id != Native.Composition ||
-                (message.LParam.ToInt64() & Native.ResultString) == 0)
+                ((long)message.LParam & Native.ResultString) == 0)
                 return;
 
             string? text = Native.ReadResult(message.Window);
-            if (!string.IsNullOrEmpty(text))
+            if (text is { Length: > 0 })
             {
                 QueueResult(text);
                 if (!reportedResult)
@@ -517,7 +523,7 @@ public sealed class Plugin : IPlugin
         // message is authoritative for printable text from this key.
         if (resultReceivedForKey && !char.IsControl(value))
             return;
-        if (fallbackEcho.TryPeek(out char expected) && value == expected)
+        if (fallbackEcho.Count != 0 && value == fallbackEcho.Peek())
         {
             fallbackEcho.Dequeue();
             return;

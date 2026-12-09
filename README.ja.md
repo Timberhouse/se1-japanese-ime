@@ -1,6 +1,6 @@
 # Space Engineers 日本語 IME プラグイン
 
-対象は Windows x64 の Steam 版 Space Engineers 1.211.019（Steam Build ID 26815036）と PveTeam SE Launcher 0.4.9（6e2b55f）。プラグインは 0.1.9 です。以前の版から更新するときは、ゲームを終了してから DLL と .deps.json の両方を置き換えてください。
+対象は Windows x64 の Steam 版 Space Engineers 1.211.019（Steam Build ID 26815036）と PveTeam SE Launcher 0.4.9（6e2b55f）。プラグインは 0.1.10 です。以前の版から更新するときは、ゲームを終了してから DLL と .deps.json の両方を置き換えてください。
 
 ## 導入
 
@@ -13,34 +13,34 @@
 
 ## Pulsar でのローカル検証と公開方針
 
-| 起動方法 | ランタイム | 0.1.9 の確認状況 |
+| 起動方法 | ランタイム | 0.1.10 の確認状況 |
 | --- | --- | --- |
-| PveTeam SE Launcher（Cringe Launcher） | .NET 10 | ゲーム内で確認済み |
+| PveTeam SE Launcher（Cringe Launcher） | .NET 10 | 0.1.9 のゲーム内動作と 0.1.10 の単体検証を確認 |
 | Pulsar 2.4.3 の `Interim.exe` | .NET 10 / CoreCLR | 同じ配布 DLL を Pulsar のローカルローダーで読み込み、別プロセスで初期化と解除を確認。ゲーム内の IME 操作は未確認 |
-| Pulsar 2.4.3 の `Legacy.exe` | .NET Framework 4.8 / CLR | 現行 ZIP は CoreCLR 用と判定される。Legacy 対応には `net48` 版が必要 |
+| Pulsar 2.4.3 の `Legacy.exe` | .NET Framework 4.8 / CLR | Legacy 専用の `net48` ZIP を使用。単体プロセスで読み込み・初期化・解除を確認。ゲーム内入力は未確認 |
 
 Pulsar Interim で試すには、ゲーム終了後、配布 ZIP 内の `Plugin.SE1JapaneseIme.dll` を Pulsar のデータディレクトリの `Interim\Local\` **直下**に置きます。`Interim` データフォルダーが存在しない構成では Interim が `Legacy` にフォールバックするため、`Legacy\Local\` を使用します。Pulsar のデータを AppData に置く構成では、ベースは `%APPDATA%\Pulsar` です。フォルダーが `Legacy` でも、実際の起動は `Interim.exe` を使用します。Pulsar のプラグイン画面でローカル項目を有効にして再起動します。現行 DLL はホストの依存 DLL を使い、Pulsar への直接配置には `.deps.json` は不要です。確認する場合はログの `Flavour: Interim` と `Runtime: CoreCLR` を参照してください。 [Pulsar の起動案内](https://github.com/SpaceGT/Pulsar/blob/main/README.md) · [Pulsar 向けテンプレートの配置仕様](https://github.com/CometWorks/client-plugin-template#deployment)
 
 ゲーム内の確認では、チャットと複数行欄で候補位置、重複のない確定、確定 Enter と送信 Enter、欄外クリック、Win+Shift+S 後の復帰を確認します。既報の `Legacy\Local` 配置での動作は、起動フレーバーと DLL の版が確認できるまで、Legacy ランタイムの動作実績に含めません。
 
-同じ GitHub の公開ソースを使い、Hub ごとに XML と PR を用意する方針です。
+同じ GitHub の公開ソースを使い、Hub ごとに XML と PR を用意します。Pulsar Legacy で手動検証する場合は、Legacy 用 ZIP のフォルダーを `%APPDATA%\Pulsar\Legacy\Local\` に展開し、`Legacy.exe` で起動して一覧から有効にします。
 
 - **PveTeam SE Launcher** は `PveTeam/PluginHub` の `Plugins` へ投稿します。XML の `Id` に `OWNER/REPO` を指定し、公開コミットを固定します。0.1.7 でランチャーのウィンドウのサブクラス化とランチャー固有のキー処理を削除しました。審査では、同一プロセス内での Win32 メッセージ観測、OS 標準の IMM API、ゲーム DLL の Harmony パッチを明記します。 [投稿先](https://github.com/PveTeam/PluginHub) · [公開規約](https://wiki.zznty.net/en/se-launcher/development/publishing/guidelines)
 - **Pulsar** は SE1 用の `StarCpt/PluginHub` の `Plugins` へ投稿します。XML の `Id` は固定 GUID、`RepoId` は `OWNER/REPO` です。`SourceDirectories` に `src`、`Platforms` に `Windows` を指定し、`Runtimes` は検証済みの値に合わせます。公開 Wiki は .NET Framework 4.8 と明示的な `using` を求めています。公式テンプレートは `net48` と `net10.0` の双方を扱うため、Interim 専用で申請する場合はメンテナーに可否を確認します。 [投稿先](https://github.com/StarCpt/PluginHub) · [公開規約](https://github.com/StarCpt/PluginHub/wiki/Plugins) · [XML サンプル](https://github.com/StarCpt/PluginHub/blob/main/SamplePlugin.xml)
 
-両ランタイムを正式対応にする場合は、Windows 用 IME 実装を共通化し、同じソースを .NET 10 と `net48` 向けに検証します。先に明示的な `using` を追加し、`Environment.ProcessId`、`Environment.TickCount64`、`Queue<T>.TryDequeue/TryPeek`、`Math.Clamp` などを両方で使える実装に置き換えます。Pulsar の Hub 経由では、ローカル DLL に加えて `Sources` の開発フォルダーからのソースビルドも確認します。 [Pulsar 向け開発テンプレート](https://github.com/CometWorks/client-plugin-template)
+0.1.10 は同じソースを .NET 10 と `net48` 向けにビルドできます。明示的な `using` を使用する共通ソースは、Pulsar 2.4.3 付属のコンパイラでも .NET Framework 4.8 の参照アセンブリでコンパイルを確認しました。Pulsar のゲーム内検証では、ローカル DLL に加えて `Sources` の開発フォルダーからのソースビルドも確認できます。 [Pulsar 向け開発テンプレート](https://github.com/CometWorks/client-plugin-template)
 
 ## ビルド
 
 Windows で .NET 10 以降の SDK を使います。ターゲットは `net10.0-windows`（x64）です。ゲームの `Bin64` とランチャーの `current` を指定してください。
 
 ```powershell
-dotnet build .\src\JapaneseIme.csproj -c Release `
+dotnet build .\src\JapaneseIme.csproj -c Release -f net10.0-windows `
   '-p:GameBin=C:\Program Files (x86)\Steam\steamapps\common\SpaceEngineers\Bin64' `
   "-p:LauncherBin=$env:LOCALAPPDATA\CringeLauncher\current"
 ```
 
-出力は `src\bin\Release\net10.0-windows\` です。導入に使うファイルは DLL と同名の `.deps.json` です。ゲームの Sandbox／VRage DLL とランチャーの `0Harmony.dll`、`NLog.dll` をビルド時に参照し、実行時はホストにある同じアセンブリを使用します。
+Legacy 向けは `-f net48` と `-p:PulsarLegacyBin=<Pulsar の Libraries\Legacy>` を指定します。各出力は `src\bin\Release\net10.0-windows\` と `src\bin\Release\net48\` です。導入に使うファイルは DLL と同名の `.deps.json` です。ゲームの Sandbox／VRage DLL とランチャーの `0Harmony.dll`、`NLog.dll` をビルド時に参照し、実行時はホストにある同じアセンブリを使用します。
 
 .NET 10 のターゲティングパックを取得できない環境では、同梱のオフライン用スクリプトでビルドできます。SE Launcher 0.4.9 の `Basic.Reference.Assemblies.Net100.dll` に収録された .NET 10 の参照アセンブリと、ローカルの .NET 10 Windows Desktop ランタイムを使います。配布 DLL はこの構成でビルドしました。
 
