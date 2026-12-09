@@ -4,6 +4,8 @@ A Windows x64 client plugin for Space Engineers 1 and PveTeam SE Launcher. It en
 
 [日本語の導入・検証手順](README.ja.md)
 
+The Windows .NET 10 release DLL also passed a standalone load and initialization check with Pulsar 2.4.3 Interim. See the Japanese guide for local installation, runtime selection, and the separate Plugin Hub submission paths. In-game IME behavior on Pulsar remains to be verified.
+
 ## Behavior
 
 - Japanese input follows the focused text field. Outside the field, the game returns to alphanumeric input. Re-entering an editable field restores the last mode used in the current game session.

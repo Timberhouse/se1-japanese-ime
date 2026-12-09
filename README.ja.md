@@ -11,6 +11,25 @@
 
 アンインストールするには、ゲーム終了後に `Plugin.SE1JapaneseIme` フォルダーを削除します。プラグインは日本語表示用のフォント MOD とローカライズ設定を利用するため、既存の設定を有効にした状態で試してください。
 
+## Pulsar でのローカル検証と公開方針
+
+| 起動方法 | ランタイム | 0.1.9 の確認状況 |
+| --- | --- | --- |
+| PveTeam SE Launcher（Cringe Launcher） | .NET 10 | ゲーム内で確認済み |
+| Pulsar 2.4.3 の `Interim.exe` | .NET 10 / CoreCLR | 同じ配布 DLL を Pulsar のローカルローダーで読み込み、別プロセスで初期化と解除を確認。ゲーム内の IME 操作は未確認 |
+| Pulsar 2.4.3 の `Legacy.exe` | .NET Framework 4.8 / CLR | 現行 ZIP は CoreCLR 用と判定される。Legacy 対応には `net48` 版が必要 |
+
+Pulsar Interim で試すには、ゲーム終了後、配布 ZIP 内の `Plugin.SE1JapaneseIme.dll` を Pulsar のデータディレクトリの `Interim\Local\` **直下**に置きます。`Interim` データフォルダーが存在しない構成では Interim が `Legacy` にフォールバックするため、`Legacy\Local\` を使用します。Pulsar のデータを AppData に置く構成では、ベースは `%APPDATA%\Pulsar` です。フォルダーが `Legacy` でも、実際の起動は `Interim.exe` を使用します。Pulsar のプラグイン画面でローカル項目を有効にして再起動します。現行 DLL はホストの依存 DLL を使い、Pulsar への直接配置には `.deps.json` は不要です。確認する場合はログの `Flavour: Interim` と `Runtime: CoreCLR` を参照してください。 [Pulsar の起動案内](https://github.com/SpaceGT/Pulsar/blob/main/README.md) · [Pulsar 向けテンプレートの配置仕様](https://github.com/CometWorks/client-plugin-template#deployment)
+
+ゲーム内の確認では、チャットと複数行欄で候補位置、重複のない確定、確定 Enter と送信 Enter、欄外クリック、Win+Shift+S 後の復帰を確認します。既報の `Legacy\Local` 配置での動作は、起動フレーバーと DLL の版が確認できるまで、Legacy ランタイムの動作実績に含めません。
+
+同じ GitHub の公開ソースを使い、Hub ごとに XML と PR を用意する方針です。
+
+- **PveTeam SE Launcher** は `PveTeam/PluginHub` の `Plugins` へ投稿します。XML の `Id` に `OWNER/REPO` を指定し、公開コミットを固定します。0.1.7 でランチャーのウィンドウのサブクラス化とランチャー固有のキー処理を削除しました。審査では、同一プロセス内での Win32 メッセージ観測、OS 標準の IMM API、ゲーム DLL の Harmony パッチを明記します。 [投稿先](https://github.com/PveTeam/PluginHub) · [公開規約](https://wiki.zznty.net/en/se-launcher/development/publishing/guidelines)
+- **Pulsar** は SE1 用の `StarCpt/PluginHub` の `Plugins` へ投稿します。XML の `Id` は固定 GUID、`RepoId` は `OWNER/REPO` です。`SourceDirectories` に `src`、`Platforms` に `Windows` を指定し、`Runtimes` は検証済みの値に合わせます。公開 Wiki は .NET Framework 4.8 と明示的な `using` を求めています。公式テンプレートは `net48` と `net10.0` の双方を扱うため、Interim 専用で申請する場合はメンテナーに可否を確認します。 [投稿先](https://github.com/StarCpt/PluginHub) · [公開規約](https://github.com/StarCpt/PluginHub/wiki/Plugins) · [XML サンプル](https://github.com/StarCpt/PluginHub/blob/main/SamplePlugin.xml)
+
+両ランタイムを正式対応にする場合は、Windows 用 IME 実装を共通化し、同じソースを .NET 10 と `net48` 向けに検証します。先に明示的な `using` を追加し、`Environment.ProcessId`、`Environment.TickCount64`、`Queue<T>.TryDequeue/TryPeek`、`Math.Clamp` などを両方で使える実装に置き換えます。Pulsar の Hub 経由では、ローカル DLL に加えて `Sources` の開発フォルダーからのソースビルドも確認します。 [Pulsar 向け開発テンプレート](https://github.com/CometWorks/client-plugin-template)
+
 ## ビルド
 
 Windows で .NET 10 以降の SDK を使います。ターゲットは `net10.0-windows`（x64）です。ゲームの `Bin64` とランチャーの `current` を指定してください。
